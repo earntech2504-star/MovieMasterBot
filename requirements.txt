@@ -1,0 +1,12 @@
+python-telegram-bot
+requests
+flask
+python-dotenv
+yt-dlp
+feedparser
+pytrends
+gtts
+moviepy
+google-generativeai
+apscheduler
+gunicorn
