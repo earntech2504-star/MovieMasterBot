@@ -23,11 +23,20 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMe
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 
 # ============================================
-# ✅ FIX: IMPORTS SABSE UPAR
+# ✅ FIX: Render ke liye ImageIO FFmpeg activation
+# ============================================
+import imageio
+try:
+    imageio.plugins.ffmpeg.download()
+except:
+    pass
+
+# ============================================
+# ✅ NEW: AI & Video Generation Imports
 # ============================================
 import google.generativeai as genai
 from gtts import gTTS
-from moviepy.editor import VideoFileClip, TextClip, CompositeVideoClip, VideoClip
+from moviepy.editor import VideoFileClip, TextClip, CompositeVideoClip, VideoClip, AudioFileClip
 # ============================================
 
 # ============================================
@@ -50,6 +59,8 @@ DB_NAME = os.getenv("DB_NAME", "moviebot.db")
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "")
 RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
 NEWS_API_KEY = os.getenv("NEWS_API_KEY", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")  # Add this in .env
+SECRET_ADMIN_PASS = os.getenv("SECRET_ADMIN_PASS", "admin123") # Add this in .env
 
 # ============================================
 # ✅ FIX: FLASK APP FOR RENDER
@@ -68,7 +79,7 @@ def home():
         return jsonify({
             "status": "running",
             "bot": "Ultimate Viral Bot",
-            "version": "3.0",
+            "version": "4.0",
             "users": users,
             "features": ["movies", "trending", "watchlist", "viral_trends", "ai_short_video"],
             "timestamp": datetime.now().isoformat()
@@ -77,7 +88,7 @@ def home():
         return jsonify({
             "status": "running",
             "bot": "Ultimate Viral Bot",
-            "version": "3.0",
+            "version": "4.0",
             "timestamp": datetime.now().isoformat()
         })
 
@@ -106,7 +117,7 @@ def stats():
         return jsonify({"error": "Database error"})
 
 # ============================================
-# DATABASE FUNCTIONS
+# DATABASE FUNCTIONS (Pura purana jaisa hai)
 # ============================================
 def init_db():
     """Initialize database with all required tables"""
@@ -364,7 +375,7 @@ def add_trending_tab(tab_name: str, tab_data: dict):
         logger.error(f"Trending tab error: {e}")
 
 # ============================================
-# TMDB API FUNCTIONS
+# TMDB API FUNCTIONS (Pura purana logic hai)
 # ============================================
 TMDB_BASE_URL = "https://api.themoviedb.org/3"
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/w500"
@@ -489,7 +500,7 @@ def universal_search(query: str, user_id: int = None, page: int = 1) -> List[Dic
     return results
 
 # ============================================
-# VIRAL FUNCTIONS
+# VIRAL FUNCTIONS (Pura purana logic hai)
 # ============================================
 class ViralTrendsFetcher:
     @staticmethod
@@ -565,3 +576,251 @@ class ViralTrendsFetcher:
         clean_trends = []
         for trend in all_trends:
             if trend and len(trend) > 3:
+                clean_trends.append(trend)
+        
+        clean_trends = list(set(clean_trends))
+        try:
+            conn = sqlite3.connect(DB_NAME)
+            c = conn.cursor()
+            c.execute('INSERT OR REPLACE INTO trending_cache (cache_key, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)', 
+                      (cache_key, json.dumps(clean_trends)))
+            conn.commit()
+            conn.close()
+        except:
+            pass
+        return clean_trends
+
+# ============================================
+# ✅ NEW FEATURE: AUTO-ADAPTIVE SMART SEARCH (User ki history dekhega)
+# ============================================
+def auto_adaptive_search(query: str, user_id: int):
+    # Pehle normal search karo
+    results = universal_search(query, user_id)
+    
+    # Agar kuch nahi mila, toh user ki history check karo
+    if not results:
+        try:
+            conn = sqlite3.connect(DB_NAME)
+            c = conn.cursor()
+            # User ne pehle kis genre ki movies search ki thi?
+            c.execute('''
+                SELECT genre_id, COUNT(*) 
+                FROM search_logs 
+                WHERE user_id = ? AND genre_id IS NOT NULL 
+                GROUP BY genre_id 
+                ORDER BY COUNT(*) DESC 
+                LIMIT 1
+            ''', (user_id,))
+            fav_genre = c.fetchone()
+            conn.close()
+
+            if fav_genre:
+                # User ka favorite genre mil gaya, ab us genre ki trending movies dikhao
+                fallback_results = get_trending_movies("week")
+                # Filter karo sirf unki pasand ke genre wali
+                filtered = [m for m in fallback_results if fav_genre[0] in [str(g) for g in m.get('genre_ids', [])]]
+                results = filtered[:10] # 10 results dikhao
+        except:
+            pass
+
+    # Agar phir bhi kuch nahi mila, toh bas normal trending dikha do
+    if not results:
+        results = get_trending_movies("week")[:10]
+        
+    return results
+
+# ============================================
+# ✅ NEW FEATURE: AI SHORT VIDEO GENERATOR
+# ============================================
+async def generate_ai_video(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    text = update.message.text.replace("/aivideo", "").strip()
+
+    if not text:
+        await update.message.reply_text("⚠️ Usage: `/aivideo Beautiful sunset in mountains`")
+        return
+
+    wait_msg = await update.message.reply_text("🎬 Generating your AI video... Please wait (May take 20-30 seconds)")
+
+    try:
+        # 1. AI se Text generate karo (Gemini)
+        genai.configure(api_key=GEMINI_API_KEY)
+        model = genai.GenerativeModel('gemini-pro')
+        response = model.generate_content(f"Write a short, poetic 2-sentence description for a video background about: {text}")
+        ai_text = response.text.strip()[:150]
+
+        # 2. gTTS se Audio banao
+        tts = gTTS(text=ai_text, lang='en')
+        audio_path = f"temp_audio_{user_id}.mp3"
+        tts.save(audio_path)
+
+        # 3. moviepy se Video banao
+        txt_clip = TextClip(ai_text, fontsize=40, color='white', bg_color='black', size=(1080, 1920), method='caption')
+        txt_clip = txt_clip.set_duration(6)  # 6 second ka video
+
+        audio_clip = AudioFileClip(audio_path)
+        video_clip = txt_clip.set_audio(audio_clip)
+
+        video_path = f"ai_video_{user_id}.mp4"
+        video_clip.write_videofile(video_path, fps=24, codec='libx264', audio_codec='aac')
+
+        # 4. Telegram par send karo
+        await wait_msg.delete()
+        await update.message.reply_video(video=open(video_path, 'rb'), caption=f"✨ AI Video on: {text}\n\n_{ai_text}_")
+
+        # Saaf safai
+        os.remove(audio_path)
+        os.remove(video_path)
+
+    except Exception as e:
+        await wait_msg.edit_text(f"❌ Error generating video: {str(e)}")
+        logger.error(f"AI Video Error: {e}")
+
+# ============================================
+# ✅ NEW FEATURE: SECRET ADMIN GATE
+# ============================================
+async def secret_admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_input = update.message.text.replace("/admin", "").strip()
+    
+    # Agar sirf /admin command di hai, toh password maangein
+    if not user_input:
+        await update.message.reply_text("🔒 **Secret Admin Gate Detected!**\nPlease enter the password:\n`/admin YOUR_PASSWORD`", parse_mode='Markdown')
+        return
+    
+    # Password check
+    if user_input != SECRET_ADMIN_PASS:
+        await update.message.reply_text("❌ **Access Denied!** Incorrect password.")
+        return
+
+    # Secret Data fetch karo
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users")
+        total_users = c.fetchone()[0]
+        c.execute("SELECT COUNT(*) FROM search_logs")
+        total_searches = c.fetchone()[0]
+        c.execute("SELECT COUNT(*) FROM genre_searches")
+        total_genre_searches = c.fetchone()[0]
+        conn.close()
+        
+        msg = f"""
+🔓 **SECRET ADMIN ACCESS GRANTED** 🔓
+
+📊 **System Statistics:**
+👥 Total Users: {total_users}
+🔍 Total Searches: {total_searches}
+🎭 Genre Searches: {total_genre_searches}
+
+🚀 Your bot is live and ranking!
+"""
+        await update.message.reply_text(msg, parse_mode='Markdown')
+    except Exception as e:
+        await update.message.reply_text(f"❌ Admin Panel Error: {str(e)}")
+
+# ============================================
+# BOT COMMAND HANDLERS (Ab ye commands bhi add karo)
+# ============================================
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    msg = f"""
+🤖 *Hello {user.first_name}!*
+
+Welcome to the *Ultimate Viral AI Bot*.
+
+🔥 *Available Super Commands:*
+🔍 `/search <movie>` - Search movies & TV shows
+📈 `/trending` - Check viral trends
+🎥 `/aivideo <topic>` - Create AI Short Video
+🎬 `/reels` - Browse viral reels
+📺 `/watchlist` - Your saved movies
+🔒 `/admin <password>` - Secret Admin Access
+
+🚀 *Built to go Viral!*
+"""
+    await update.message.reply_text(msg, parse_mode='Markdown')
+
+async def trending_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    trends = ViralTrendsFetcher.get_all_trends()
+    msg = "🔥 **Top Trending Topics in India Today:**\n\n"
+    for i, t in enumerate(trends[:10], 1):
+        msg += f"{i}. #{t.replace(' ', '_')}\n"
+    msg += "\n💡 _Type /aivideo <topic> to create a reel on these!_"
+    await update.message.reply_text(msg, parse_mode='Markdown')
+
+async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user_id = update.effective_user.id
+    query = update.message.text.replace("/search", "").strip()
+    
+    if not query:
+        await update.message.reply_text("Please enter a search term. e.g., `/search Batman`", parse_mode='Markdown')
+        return
+
+    wait_msg = await update.message.reply_text(f"🔍 Smart searching for: *{query}*...", parse_mode='Markdown')
+    
+    # ✅ Upgraded search: Adaptive logic use kar raha hai
+    results = auto_adaptive_search(query, user_id)
+    
+    if not results:
+        await wait_msg.edit_text("😔 No results found. Try searching a specific movie name.")
+        return
+
+    # Save search history
+    log_search(user_id, query)
+
+    # Show results
+    msg = f"🎯 *Found Top Matches for '{query}':*\n\n"
+    keyboard = []
+    for i, movie in enumerate(results[:8]):
+        title = movie.get('title', 'Unknown')
+        year = movie.get('release_date', '')[:4] if movie.get('release_date') else 'N/A'
+        msg += f"{i+1}. *{title}* ({year})\n"
+        keyboard.append([InlineKeyboardButton(f"📽️ {title}", callback_data=f"detail_{movie['id']}")])
+
+    await wait_msg.delete()
+    await update.message.reply_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+
+async def detail_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    
+    movie_id = query.data.replace("detail_", "")
+    details = get_movie_details(movie_id)
+    
+    if not details:
+        await query.edit_message_text("Error fetching details.")
+        return
+
+    title = details.get('title')
+    desc = details.get('overview', 'No description available.')
+    
+    msg = f"🎬 *{title}*\n\n📝 {desc[:300]}...\n\n💡 *Quick Suggestions:*\n1. Watch Trailer\n2. Add to List\n3. Create an AI Reel for this!"
+    
+    keyboard = [
+        [InlineKeyboardButton("▶️ Play Trailer", callback_data=f"trailer_{movie_id}"),
+         InlineKeyboardButton("🎬 AI Reel", callback_data=f"aireel_{movie_id}")]
+    ]
+    await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode='Markdown')
+
+# ============================================
+# ✅ MAIN EXECUTION
+# ============================================
+def main():
+    init_db()
+
+    app = Application.builder().token(BOT_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("trending", trending_command))
+    app.add_handler(CommandHandler("search", search_command))
+    app.add_handler(CommandHandler("aivideo", generate_ai_video))
+    app.add_handler(CommandHandler("admin", secret_admin_panel))
+    app.add_handler(CallbackQueryHandler(detail_callback, pattern="detail_"))
+    
+    logger.info("Ultimate Bot with AI Video & Adaptive Search Started!")
+    app.run_polling()
+
+if __name__ == "__main__":
+    port = int(os.environ.get('PORT', 5000))
+    threading.Thread(target=lambda: application.run(host='0.0.0.0', port=port), daemon=True).start()
+    main()
