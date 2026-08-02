@@ -41,6 +41,8 @@ DB_NAME = os.getenv("DB_NAME", "moviebot.db")
 TMDB_API_KEY = os.getenv("TMDB_API_KEY", "")
 RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
 NEWS_API_KEY = os.getenv("NEWS_API_KEY", "")
+PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "") # ✅ NEW: Pexels API Key
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "") # ✅ NEW: Gemini API Key
 
 # ============================================
 # DATABASE FUNCTIONS (MERGED)
@@ -1204,6 +1206,189 @@ def home():
         return jsonify({"status": "running", "version": "3.0"})
 
 # ============================================
+# 🎥 AI VIDEO GENERATOR WITH PEXELS (FULLY AUTOMATED)
+# ============================================
+# ✅ NEW: Pexels API and Gemini AI Video Generation Logic
+import requests
+import random
+import time
+from moviepy.editor import *
+
+async def generate_ai_video_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """AI Video Generation & Auto-Post Command"""
+    user_id = update.effective_user.id
+    
+    # Sirf Admin use kar sakta hai
+    if user_id != ADMIN_ID:
+        await update.message.reply_text("❌ This command is restricted to Admin only.")
+        return
+
+    await update.message.reply_text("🎥 *Generating AI Viral Video... Please wait (approx 60 sec).*", parse_mode="Markdown")
+
+    try:
+        # Step 1: Topic decide karo
+        topic = ' '.join(context.args)
+        if not topic:
+            # Google Trends se auto pick
+            try:
+                trends = ViralTrendsFetcher.get_google_trends()
+                topic = random.choice(trends) if trends else "AI Viral Video"
+            except:
+                topic = "AI Viral Video"
+
+        await update.message.reply_text(f"📝 *Topic Selected:* {topic}", parse_mode="Markdown")
+
+        # Step 2: AI Script
+        await update.message.reply_text("🤖 AI writing script...", parse_mode="Markdown")
+        script = await generate_ai_script(topic)
+        
+        # Step 3: TTS Audio
+        await update.message.reply_text("🔊 Generating Voiceover...", parse_mode="Markdown")
+        audio_path = await generate_tts_audio(script)
+
+        # Step 4: Pexels se HD Video Clips download karo
+        await update.message.reply_text("🎬 Fetching Viral Stock Videos from Pexels...", parse_mode="Markdown")
+        video_clip_paths = await fetch_pexels_videos(topic)
+
+        # Step 5: Video banayo
+        await update.message.reply_text("✂️ Rendering Final Video (Adding Script & Music)...", parse_mode="Markdown")
+        video_path = await generate_moviepy_video(topic, script, video_clip_paths, audio_path)
+
+        # Step 6: Channel par Auto-Post
+        await update.message.reply_text("📤 Auto-Posting to Channel...", parse_mode="Markdown")
+        if CHANNEL_ID:
+            caption = f"""🔥 *AI Generated Viral Short* 🔥
+
+📌 *Topic:* {topic}
+
+🎥 *Clips:* Pexels Stock Videos
+🤖 *By:* AI Video Bot
+#aishorts #aivideo #viral #trending #shorts #{topic.replace(' ', '')}"""
+            
+            with open(video_path, 'rb') as video_file:
+                await context.bot.send_video(
+                    chat_id=CHANNEL_ID,
+                    video=video_file,
+                    caption=caption,
+                    parse_mode="Markdown"
+                )
+            await update.message.reply_text("✅ Video generated and posted successfully!", parse_mode="Markdown")
+        
+        # Step 7: Cleanup
+        import os
+        for f in [audio_path, video_path] + video_clip_paths:
+            if os.path.exists(f):
+                os.remove(f)
+
+    except Exception as e:
+        logger.error(f"❌ AI Video Generation Error: {e}")
+        await update.message.reply_text(f"❌ Error generating video: {str(e)}", parse_mode="Markdown")
+
+
+# ============================================
+# 🧠 HELPER FUNCTIONS FOR AI VIDEO
+# ============================================
+
+async def generate_ai_script(topic: str) -> str:
+    """Use Gemini AI to write a short powerful script"""
+    try:
+        genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+        model = genai.GenerativeModel('gemini-pro')
+        prompt = f"Write a short, engaging 30-second voiceover script for a viral short video about '{topic}'. Keep it under 50 words. Tone: Exciting and fast-paced."
+        response = model.generate_content(prompt)
+        return response.text.strip().replace('\n', ' ')
+    except:
+        return f"Welcome to the world of {topic}! This is the most viral trend right now. Don't miss out on the action!"
+
+async def generate_tts_audio(text: str) -> str:
+    """Generate TTS Audio"""
+    from gtts import gTTS
+    audio_file = f"audio_{int(time.time())}.mp3"
+    tts = gTTS(text=text, lang='en', slow=False)
+    tts.save(audio_file)
+    return audio_file
+
+async def fetch_pexels_videos(query: str, count: int = 3) -> list:
+    """Fetch top 3 HD video URLs from Pexels"""
+    video_paths = []
+    try:
+        if not PEXELS_API_KEY:
+            # Agar key nahi hai toh 3 black fake videos return karo
+            return ["blank.mp4", "blank.mp4", "blank.mp4"]
+
+        headers = {"Authorization": PEXELS_API_KEY}
+        url = f"https://api.pexels.com/videos/search?query={query}&per_page=10&orientation=portrait" # Portrait for Shorts
+        
+        response = requests.get(url, headers=headers, timeout=15)
+        data = response.json()
+        
+        videos = data.get('videos', [])
+        random.shuffle(videos)
+
+        for i, vid in enumerate(videos[:count]):
+            video_url = vid['video_files'][-1]['link'] # HD link
+            file_path = f"clip_{i}_{int(time.time())}.mp4"
+            
+            # Download Video
+            r = requests.get(video_url, stream=True)
+            with open(file_path, 'wb') as f:
+                for chunk in r.iter_content(chunk_size=1024):
+                    f.write(chunk)
+            video_paths.append(file_path)
+            
+    except Exception as e:
+        logger.error(f"Pexels Error: {e}")
+        # Agar fail ho, default blank clips
+        video_paths = ["blank.mp4", "blank.mp4", "blank.mp4"]
+    
+    return video_paths
+
+async def generate_moviepy_video(topic: str, script: str, video_clips: list, audio_path: str) -> str:
+    """Generate final video using MoviePy"""
+    output_file = f"video_{int(time.time())}.mp4"
+    
+    # 1. Load video clips
+    clips = []
+    duration_per_clip = 3
+    for i, v_path in enumerate(video_clips):
+        try:
+            clip = VideoFileClip(v_path).resize(height=1920).subclip(0, duration_per_clip)
+            clips.append(clip)
+        except:
+            # Agar blank fake clip hai toh black screen
+            black_clip = ColorClip(size=(1080, 1920), color=(0,0,0)).set_duration(duration_per_clip)
+            clips.append(black_clip)
+
+    # 2. Merge video clips into one background
+    final_video = concatenate_videoclips(clips)
+
+    # 3. Add Text Animations (Overlay)
+    text_lines = script.split('. ')
+    text_clips = []
+    for i, line in enumerate(text_lines):
+        txt = TextClip(line, fontsize=70, color='white', font='Arial', stroke_color='black', stroke_width=3)
+        txt = txt.set_position('center').set_duration(3).set_start(i * 3.5).crossfadein(0.5)
+        text_clips.append(txt)
+
+    # 4. Load Audio
+    audio = AudioFileClip(audio_path)
+
+    # 5. Overlay text on video
+    final = CompositeVideoClip([final_video] + text_clips)
+    final = final.set_audio(audio).set_duration(audio.duration)
+
+    # 6. Export (Safe settings for Render)
+    final.write_videofile(output_file, fps=24, codec='libx264', audio_codec='aac', threads=2, preset='medium')
+    
+    # Cleanup memory
+    for clip in clips: clip.close()
+    final_video.close()
+    audio.close()
+    final.close()
+    
+    return output_file
+
+# ============================================
 # MAIN APPLICATION
 # ============================================
 
@@ -1230,6 +1415,9 @@ def main():
         app.add_handler(CommandHandler("broadcast", broadcast_command))
         app.add_handler(CommandHandler("menu", start))
         
+        # ✅ NEW: AI Video Generator Command
+        app.add_handler(CommandHandler("aivideo", generate_ai_video_command))
+        
         # Add callback handlers
         app.add_handler(CallbackQueryHandler(age_callback, pattern="^age_"))
         app.add_handler(CallbackQueryHandler(button_callback))
@@ -1245,9 +1433,12 @@ def main():
         raise
 
 # ============================================
-# EXECUTION BLOCK (DUAL THREAD FIX)
+# EXECUTION BLOCK (DUAL THREAD FIX WITH CONFLICT HANDLING)
 # ============================================
 if __name__ == "__main__":
+    import time
+    import telegram
+    
     try:
         # Step 1: Get the Render Port
         port = int(os.environ.get("PORT", 8080))
@@ -1257,9 +1448,18 @@ if __name__ == "__main__":
         web_thread.start()
         logger.info(f"✅ Flask Web Server started on port {port} for health checks.")
 
-        # Step 3: Run Telegram Bot
+        # Step 3: Run Telegram Bot with Automatic Restart on Conflict
         logger.info("🚀 Starting Main Bot Process...")
-        main()
+        while True:
+            try:
+                main()
+            except telegram.error.Conflict as e:
+                logger.error(f"❌ Conflict detected: {e}. Restarting bot in 5 seconds...")
+                time.sleep(5)
+                continue
+            except Exception as e:
+                logger.error(f"❌ Critical Bot Error: {e}")
+                break
         
     except Exception as e:
         logger.error(f"❌ Critical Startup Error: {e}")
