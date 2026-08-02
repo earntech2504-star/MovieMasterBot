@@ -10,10 +10,11 @@ moviepy==1.0.3
 google-generativeai==0.3.2
 apscheduler==3.10.4
 gunicorn==21.2.0
-numpy==1.24.0
+numpy==1.22.0
 scipy==1.11.4
 Pillow==10.1.0
 imageio==2.33.0
 setuptools
 wheel
 typing-extensions
+imageio[ffmpeg]
