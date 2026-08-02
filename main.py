@@ -23,7 +23,7 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, InputMe
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 
 # ============================================
-# ✅ FIX: IMPORTS SABSE UPAR (Ye 4 lines yahan add kar di hain)
+# ✅ FIX: IMPORTS SABSE UPAR
 # ============================================
 import google.generativeai as genai
 from gtts import gTTS
@@ -52,14 +52,67 @@ RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
 NEWS_API_KEY = os.getenv("NEWS_API_KEY", "")
 
 # ============================================
-# DATABASE FUNCTIONS (MERGED + ADVANCED SEO)
+# ✅ FIX: FLASK APP FOR RENDER
+# ============================================
+application = Flask(__name__)  # Render requires 'application'
+
+@application.route('/')
+def home():
+    """Health check for Render"""
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users")
+        users = c.fetchone()[0] or 0
+        conn.close()
+        return jsonify({
+            "status": "running",
+            "bot": "Ultimate Viral Bot",
+            "version": "3.0",
+            "users": users,
+            "features": ["movies", "trending", "watchlist", "viral_trends", "ai_short_video"],
+            "timestamp": datetime.now().isoformat()
+        })
+    except:
+        return jsonify({
+            "status": "running",
+            "bot": "Ultimate Viral Bot",
+            "version": "3.0",
+            "timestamp": datetime.now().isoformat()
+        })
+
+@application.route('/health')
+def health():
+    """Health check endpoint"""
+    return jsonify({"status": "healthy", "timestamp": datetime.now().isoformat()})
+
+@application.route('/stats')
+def stats():
+    """Stats endpoint"""
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute("SELECT COUNT(*) FROM users")
+        users = c.fetchone()[0] or 0
+        c.execute("SELECT COUNT(*) FROM search_logs")
+        searches = c.fetchone()[0] or 0
+        conn.close()
+        return jsonify({
+            "users": users,
+            "searches": searches,
+            "timestamp": datetime.now().isoformat()
+        })
+    except:
+        return jsonify({"error": "Database error"})
+
+# ============================================
+# DATABASE FUNCTIONS
 # ============================================
 def init_db():
     """Initialize database with all required tables"""
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
     
-    # Users table
     c.execute('''CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY,
         age_verified INTEGER DEFAULT 0,
@@ -71,7 +124,6 @@ def init_db():
         total_views INTEGER DEFAULT 0
     )''')
     
-    # Search logs
     c.execute('''CREATE TABLE IF NOT EXISTS search_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id INTEGER,
@@ -81,7 +133,6 @@ def init_db():
         timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )''')
     
-    # Watchlist
     c.execute('''CREATE TABLE IF NOT EXISTS watchlist (
         user_id INTEGER,
         movie_id TEXT,
@@ -91,14 +142,12 @@ def init_db():
         PRIMARY KEY (user_id, movie_id)
     )''')
     
-    # Trending cache
     c.execute('''CREATE TABLE IF NOT EXISTS trending_cache (
         cache_key TEXT PRIMARY KEY,
         data TEXT,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )''')
     
-    # User Activity Pattern
     c.execute('''CREATE TABLE IF NOT EXISTS user_patterns (
         user_id INTEGER PRIMARY KEY,
         preferred_genres TEXT DEFAULT '',
@@ -108,7 +157,6 @@ def init_db():
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )''')
 
-    # Genre searches
     c.execute('''CREATE TABLE IF NOT EXISTS genre_searches (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         genre_id TEXT,
@@ -152,7 +200,115 @@ def init_db():
     
     conn.commit()
     conn.close()
-    logger.info("Database initialized with advanced SEO features")
+    logger.info("Database initialized")
+
+def set_age_verified(user_id: int, status: int):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('INSERT OR REPLACE INTO users (user_id, age_verified, last_active) VALUES (?, ?, CURRENT_TIMESTAMP)', 
+                  (user_id, status))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"DB error: {e}")
+
+def is_age_verified(user_id: int) -> bool:
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('SELECT age_verified FROM users WHERE user_id = ?', (user_id,))
+        result = c.fetchone()
+        conn.close()
+        return bool(result and result[0] == 1)
+    except:
+        return False
+
+def log_search(user_id: int, query: str, genre_id: str = None):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('INSERT INTO search_logs (user_id, query, genre_id) VALUES (?, ?, ?)', 
+                  (user_id, query, genre_id))
+        c.execute('UPDATE users SET total_searches = total_searches + 1, last_active = CURRENT_TIMESTAMP WHERE user_id = ?', 
+                  (user_id,))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"DB error: {e}")
+
+def get_top_genres(limit: int = 5):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('''
+            SELECT genre_id, genre_name, COUNT(*) as count 
+            FROM genre_searches 
+            GROUP BY genre_id 
+            ORDER BY count DESC 
+            LIMIT ?
+        ''', (limit,))
+        results = c.fetchall()
+        conn.close()
+        return results if results else []
+    except:
+        return []
+
+def add_to_watchlist(user_id: int, movie_id: str, movie_title: str = ""):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('INSERT OR IGNORE INTO watchlist (user_id, movie_id, movie_title) VALUES (?, ?, ?)', 
+                  (user_id, movie_id, movie_title))
+        conn.commit()
+        conn.close()
+        return True
+    except:
+        return False
+
+def get_watchlist(user_id: int):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('SELECT movie_id, movie_title, added_at FROM watchlist WHERE user_id = ? ORDER BY added_at DESC', 
+                  (user_id,))
+        results = c.fetchall()
+        conn.close()
+        return [{"id": r[0], "title": r[1] or r[0], "added_at": r[2]} for r in results]
+    except:
+        return []
+
+def remove_from_watchlist(user_id: int, movie_id: str):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('DELETE FROM watchlist WHERE user_id = ? AND movie_id = ?', (user_id, movie_id))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"DB error: {e}")
+
+def get_trending_cache():
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('SELECT data FROM trending_cache WHERE cache_key = "trending" AND updated_at > datetime("now", "-1 hour")')
+        result = c.fetchone()
+        conn.close()
+        return result[0] if result else None
+    except:
+        return None
+
+def set_trending_cache(data: str):
+    try:
+        conn = sqlite3.connect(DB_NAME)
+        c = conn.cursor()
+        c.execute('INSERT OR REPLACE INTO trending_cache (cache_key, data, updated_at) VALUES ("trending", ?, CURRENT_TIMESTAMP)', 
+                  (data,))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"DB error: {e}")
 
 def update_user_pattern(user_id: int, genres: list, content_type: str, is_adult: bool):
     try:
@@ -185,8 +341,7 @@ def is_user_adult_preferred(user_id: int) -> bool:
         result = c.fetchone()
         conn.close()
         return result and result[0] >= 5
-    except Exception as e:
-        logger.error(f"Adult preference check error: {e}")
+    except:
         return False
 
 def add_trending_tab(tab_name: str, tab_data: dict):
@@ -201,10 +356,10 @@ def add_trending_tab(tab_name: str, tab_data: dict):
             'search_count': tabs.get(tab_name, {}).get('search_count', 0) + 1
         }
         sorted_tabs = dict(sorted(tabs.items(), key=lambda x: x[1]['search_count'], reverse=True)[:10])
-        c.execute('INSERT OR REPLACE INTO trending_cache (cache_key, data, updated_at) VALUES ("auto_tabs", ?, CURRENT_TIMESTAMP)', (json.dumps(sorted_tabs),))
+        c.execute('INSERT OR REPLACE INTO trending_cache (cache_key, data, updated_at) VALUES ("auto_tabs", ?, CURRENT_TIMESTAMP)', 
+                  (json.dumps(sorted_tabs),))
         conn.commit()
         conn.close()
-        logger.info(f"Auto-added trending tab: {tab_name}")
     except Exception as e:
         logger.error(f"Trending tab error: {e}")
 
@@ -241,9 +396,75 @@ def _tmdb_request(endpoint: str, params: Dict = None) -> Optional[Dict]:
         logger.error(f"TMDB API error: {e}")
         return None
 
-# ============================================
-# UNIVERSAL SEARCH
-# ============================================
+def get_trending_movies(time_window: str = "week"):
+    try:
+        data = _tmdb_request(f"trending/movie/{time_window}")
+        if data:
+            return data.get("results", [])[:20]
+        return []
+    except:
+        return []
+
+def search_movies(query: str, page: int = 1):
+    try:
+        data = _tmdb_request("search/movie", {"query": query, "page": page})
+        if data:
+            return data.get("results", [])
+        return []
+    except:
+        return []
+
+def get_movie_details(movie_id: str):
+    try:
+        data = _tmdb_request(f"movie/{movie_id}", {"append_to_response": "videos,credits"})
+        if data:
+            data["rating"] = data.get("vote_average", 0) / 2
+            data["genres"] = [{"id": g["id"], "name": g["name"]} for g in data.get("genres", [])]
+            data["director"] = next((p["name"] for p in data.get("credits", {}).get("crew", []) 
+                                    if p.get("job") == "Director"), "Unknown")
+            data["cast"] = [p["name"] for p in data.get("credits", {}).get("cast", [])[:5]]
+            return data
+        return None
+    except:
+        return None
+
+def format_movie_msg(details: Dict) -> Tuple[str, str, bool]:
+    title = details.get('title', 'Unknown Title')
+    year = details.get('release_date', '')[:4] if details.get('release_date') else 'N/A'
+    rating = details.get('rating', 0)
+    genres = ", ".join([g["name"] for g in details.get('genres', [])])
+    overview = details.get('overview', 'No description available.')
+    director = details.get('director', 'Unknown')
+    cast = ", ".join(details.get('cast', []))
+    is_adult = details.get('adult', False)
+    poster_url = f"{TMDB_IMAGE_BASE}{details.get('poster_path')}" if details.get('poster_path') else None
+    
+    msg = f"""🎬 *{title}* ({year})
+
+⭐ *Rating:* {rating:.1f}/5
+🎭 *Genres:* {genres}
+🎥 *Director:* {director}
+👥 *Cast:* {cast[:100]}
+
+📝 *Overview:*
+{overview[:300]}...
+
+🔞 *Content:* {'18+' if is_adult else 'PG-13'}
+"""
+    return msg, poster_url, is_adult
+
+def get_trailer_url(movie_id: str):
+    try:
+        details = get_movie_details(movie_id)
+        if details:
+            videos = details.get("videos", {}).get("results", [])
+            trailer = next((v for v in videos if v.get("type") == "Trailer"), None)
+            if trailer:
+                return f"https://www.youtube.com/watch?v={trailer.get('key')}"
+        return None
+    except:
+        return None
+
 def universal_search(query: str, user_id: int = None, page: int = 1) -> List[Dict]:
     results = []
     tv_data = _tmdb_request("search/tv", {"query": query, "page": page})
@@ -326,7 +547,8 @@ class ViralTrendsFetcher:
         try:
             conn = sqlite3.connect(DB_NAME)
             c = conn.cursor()
-            c.execute('SELECT data FROM trending_cache WHERE cache_key = ? AND updated_at > datetime("now", "-15 minutes")', (cache_key,))
+            c.execute('SELECT data FROM trending_cache WHERE cache_key = ? AND updated_at > datetime("now", "-15 minutes")', 
+                      (cache_key,))
             cache = c.fetchone()
             conn.close()
             if cache:
@@ -343,442 +565,3 @@ class ViralTrendsFetcher:
         clean_trends = []
         for trend in all_trends:
             if trend and len(trend) > 3:
-                clean = re.sub(r'[^\w\s\-\.]', '', trend)
-                if clean and len(clean) > 2:
-                    clean_trends.append(clean[:100])
-        
-        final_trends = list(dict.fromkeys(clean_trends))[:25]
-        
-        for trend in final_trends[:5]:
-            auto_tab_data = {'type': 'viral', 'keyword': trend}
-            add_trending_tab(f"🌐 {trend[:20]}", auto_tab_data)
-
-        try:
-            conn = sqlite3.connect(DB_NAME)
-            c = conn.cursor()
-            c.execute('INSERT OR REPLACE INTO trending_cache (cache_key, data, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)', (cache_key, json.dumps(final_trends)))
-            conn.commit()
-            conn.close()
-        except:
-            pass
-
-        return final_trends
-
-    @staticmethod
-    def get_user_personalized_trends(user_id: int):
-        try:
-            conn = sqlite3.connect(DB_NAME)
-            c = conn.cursor()
-            c.execute('''
-                SELECT query, COUNT(*) as count FROM search_logs 
-                WHERE user_id = ? AND timestamp > datetime("now", "-7 days")
-                GROUP BY query ORDER BY count DESC LIMIT 5
-            ''', (user_id,))
-            user_searches = [row[0] for row in c.fetchall()]
-            conn.close()
-            if user_searches:
-                return user_searches[:3]
-            return []
-        except:
-            return []
-
-# ============================================
-# 📽️ AI SHORT VIDEO GENERATOR (ADMIN ONLY)
-# ============================================
-def create_free_ai_short_video(topic: str):
-    try:
-        pexels_api_key = "563492ad6f91700001000001742bf402115f44fe844dc2a7dbf55b75"
-        search_url = f"https://api.pexels.com/videos/search?query={topic}&per_page=1&orientation=portrait"
-        headers = {"Authorization": pexels_api_key}
-        response = requests.get(search_url, headers=headers)
-        data = response.json()
-        
-        if data['videos']:
-            video_url = data['videos'][0]['video_files'][0]['link']
-            video_response = requests.get(video_url)
-            with open("source_video.mp4", "wb") as f:
-                f.write(video_response.content)
-        else:
-            clip = VideoClip(make_frame=lambda t: [0, 0, 0], duration=10)
-            clip.write_videofile("source_video.mp4", fps=24)
-
-        tts_text = f"Today's trending topic is {topic}. Stay tuned!"
-        tts = gTTS(text=tts_text, lang='hi')
-        tts.save("voiceover.mp3")
-
-        video_clip = VideoFileClip("source_video.mp4").subclip(0, 15)
-        text_clip = TextClip(f"🔥 {topic.upper()} 🔥\n🇮🇳 Lucknow Ki Baat", fontsize=70, color='white', font='Arial-Bold', stroke_color='black', stroke_width=3)
-        text_clip = text_clip.set_position('center').set_duration(15)
-        
-        final_video = CompositeVideoClip([video_clip, text_clip])
-        final_video.write_videofile("generated_short.mp4", fps=24)
-        return "generated_short.mp4"
-    except Exception as e:
-        logger.error(f"AI Video Error: {e}")
-        return None
-
-# ============================================
-# 🤖 AUTO-POST SCHEDULER
-# ============================================
-async def post_trending_to_channel(context: ContextTypes.DEFAULT_TYPE):
-    try:
-        logger.info("🔄 Auto-post job started...")
-        trends = ViralTrendsFetcher.get_all_trends()
-        if not trends:
-            logger.warning("No trends found for auto-post.")
-            return
-        
-        topic = trends[0]
-        video_path = create_free_ai_short_video(topic)
-        
-        if video_path and CHANNEL_ID:
-            with open(video_path, 'rb') as video_file:
-                await context.bot.send_video(
-                    chat_id=CHANNEL_ID,
-                    video=video_file,
-                    caption=f"🔥 *Daily Trending AI Short*\n\nTopic: {topic}\n\n🇮🇳 Lucknow Ki Baat\n\n👉 Join: @YourBotUsername",
-                    parse_mode="Markdown"
-                )
-            logger.info(f"✅ Auto-post successful: {topic}")
-            if os.path.exists(video_path):
-                os.remove(video_path)
-    except Exception as e:
-        logger.error(f"Auto-post error: {e}")
-
-# ============================================
-# BOT COMMANDS
-# ============================================
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    if not is_age_verified(user_id):
-        keyboard = [
-            [InlineKeyboardButton("✅ Yes, I am 18+", callback_data="age_yes")],
-            [InlineKeyboardButton("❌ No", callback_data="age_no")]
-        ]
-        await update.message.reply_text(
-            "🎬 *🔥 ULTIMATE MOVIE & VIRAL BOT 🔥*\n\nSearch any Movie, Web Series, or Viral Content!\nAre you 18 years or older?",
-            reply_markup=InlineKeyboardMarkup(keyboard),
-            parse_mode="Markdown"
-        )
-        return
-    await show_main_menu(update, context)
-
-async def age_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    if query.data == "age_yes":
-        set_age_verified(query.from_user.id, 1)
-        await query.edit_message_text("✅ Age verified!")
-        await show_main_menu(update, context, is_callback=True)
-    else:
-        await query.edit_message_text("❌ Sorry, you must be 18+ to use this bot.")
-
-async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_callback=False):
-    try:
-        top_genres = get_top_genres(5)
-    except:
-        top_genres = []
-    
-    viral_trends = ViralTrendsFetcher.get_all_trends()[:3]
-    user_id = update.effective_user.id
-    personal_trends = ViralTrendsFetcher.get_user_personalized_trends(user_id)
-    
-    keyboard = [
-        [InlineKeyboardButton("🔥 Trending Now", callback_data="trending")],
-        [InlineKeyboardButton("🔍 Search Movie/Web Series", callback_data="search")],
-        [InlineKeyboardButton("📋 My Watchlist", callback_data="watchlist")],
-        [InlineKeyboardButton("🌐 Viral Trends", callback_data="viral_trends")],
-        [InlineKeyboardButton("📊 Google Trends", callback_data="google_viral")],
-    ]
-    
-    try:
-        conn = sqlite3.connect(DB_NAME)
-        c = conn.cursor()
-        c.execute('SELECT data FROM trending_cache WHERE cache_key = "auto_tabs"')
-        row = c.fetchone()
-        conn.close()
-        if row:
-            tabs = json.loads(row[0])
-            for tab_name in list(tabs.keys())[:3]:
-                keyboard.append([InlineKeyboardButton(f"📌 {tab_name}", callback_data=f"tab_{tab_name}")])
-    except:
-        pass
-
-    for trend in viral_trends[:2]:
-        keyboard.append([InlineKeyboardButton(f"🔥 {trend[:20]}", callback_data=f"trend_{trend}")])
-    for p_trend in personal_trends:
-        keyboard.append([InlineKeyboardButton(f"👤 {p_trend[:20]}", callback_data=f"trend_{p_trend}")])
-
-    keyboard.append([InlineKeyboardButton("🎬 Hollywood", callback_data="hollywood")])
-    keyboard.append([InlineKeyboardButton("🇮🇳 Bollywood", callback_data="bollywood")])
-    keyboard.append([InlineKeyboardButton("❓ Help", callback_data="help")])
-    
-    if update.effective_user.id == ADMIN_ID:
-        keyboard.append([InlineKeyboardButton("🎬🤖 SECRET: AI Short Video", callback_data="admin_ai_video")])
-
-    text = f"""🎬 *🎥 MOVIE MASTER BOT 🎥*
-
-🔥 *Today's Global Trends:*
-• {viral_trends[0] if viral_trends else "Trends Loading..."}
-• {viral_trends[1] if len(viral_trends) > 1 else "Stay Tuned!"}
-• {viral_trends[2] if len(viral_trends) > 2 else "Explore More!"}
-
-👤 *Personalized for you:* Auto-adapting to your searches!
-
-📌 *Choose an option below:*"""
-    
-    if is_callback:
-        await update.callback_query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-    else:
-        await update.message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-
-async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    await query.answer()
-    data = query.data
-    user_id = query.from_user.id
-
-    if data == "admin_ai_video":
-        if user_id != ADMIN_ID:
-            await query.edit_message_text("❌ This feature is only for Admin!")
-            return
-        await query.edit_message_text("⏳ *Admin: Generating AI Trending Short Video...*", parse_mode="Markdown")
-        trends = ViralTrendsFetcher.get_all_trends()
-        topic = trends[0] if trends else "Indian Web Series"
-        video_path = create_free_ai_short_video(topic)
-        if video_path:
-            await context.bot.send_video(chat_id=query.message.chat_id, video=open(video_path, 'rb'), caption=f"🔥 *Secret AI Short Video*\n\nTopic: {topic}")
-        else:
-            await query.edit_message_text("❌ Video generation failed. Check libraries.")
-        return
-
-    if data == "trending":
-        movies = get_trending_movies()
-        if not movies:
-            await query.edit_message_text("❌ No trending movies found.")
-            return
-        msg = "🔥 *Trending This Week:*\n\n"
-        keyboard = []
-        for m in movies[:10]:
-            title = m.get('title', 'Unknown')
-            year = m.get('release_date', '')[:4] if m.get('release_date') else 'N/A'
-            rating = m.get('vote_average', 0)
-            is_adult = m.get('adult', False)
-            if not is_user_adult_preferred(user_id) and is_adult:
-                continue
-            msg += f"🎬 *{title}* ({year}) ⭐{rating:.1f}\n"
-            keyboard.append([InlineKeyboardButton(f"📽️ {title}", callback_data=f"movie_{m['id']}")])
-        keyboard.append([InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")])
-        if not keyboard:
-            await query.edit_message_text("❌ No content available based on your preferences.")
-            return
-        await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-        return
-
-    if data.startswith("movie_"):
-        movie_id = data.split("_")[1]
-        details = get_movie_details(movie_id)
-        if not details:
-            await query.edit_message_text("❌ Movie details not found.")
-            return
-        is_adult = details.get('adult', False)
-        update_user_pattern(user_id, [g['name'] for g in details.get('genres', [])], 'movie', is_adult)
-        msg, poster_url, is_adult_flag = format_movie_msg(details)
-        if is_adult_flag and not is_user_adult_preferred(user_id):
-            msg += "\n\n⚠️ *This content is 18+. Proceed with caution.*"
-        keyboard = [
-            [InlineKeyboardButton("➕ Add to Watchlist", callback_data=f"watch_add_{movie_id}_{details['title']}")],
-            [InlineKeyboardButton("🔙 Back", callback_data="trending")]
-        ]
-        if poster_url:
-            await query.edit_message_media(media=InputMediaPhoto(media=poster_url, caption=msg, parse_mode="Markdown"), reply_markup=InlineKeyboardMarkup(keyboard))
-        else:
-            await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-        return
-
-    if data == "search":
-        await query.edit_message_text("🔍 *Please type the movie or web series name you want to search:*", parse_mode="Markdown")
-        return
-
-    if data.startswith("trend_"):
-        trend_query = data.replace("trend_", "")
-        results = universal_search(trend_query, user_id)
-        if not results:
-            await query.edit_message_text(f"🔥 *Trending: {trend_query}*\n\nNo specific content found.", parse_mode="Markdown")
-            return
-        msg = f"🔥 *Results for '{trend_query}':*\n\n"
-        keyboard = []
-        for r in results[:5]:
-            title = r.get('title', r.get('name', 'Unknown'))
-            year = r.get('release_date', '')[:4] if r.get('release_date') else r.get('first_air_date', '')[:4] if r.get('first_air_date') else 'N/A'
-            rating = r.get('vote_average', 0)
-            ctype = "📺" if r.get('content_type') == 'tv' else "🎬"
-            msg += f"{ctype} *{title}* ({year}) ⭐{rating:.1f}\n"
-            keyboard.append([InlineKeyboardButton(f"📽️ {title}", callback_data=f"movie_{r['id']}")])
-        keyboard.append([InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")])
-        await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-        return
-
-    if data.startswith("tab_"):
-        tab_name = data.replace("tab_", "")
-        try:
-            conn = sqlite3.connect(DB_NAME)
-            c = conn.cursor()
-            c.execute('SELECT data FROM trending_cache WHERE cache_key = "auto_tabs"')
-            row = c.fetchone()
-            conn.close()
-            if row:
-                tabs = json.loads(row[0])
-                tab_info = tabs.get(tab_name)
-                if tab_info and tab_info.get('type') == 'viral':
-                    await query.edit_message_text(f"📌 *Auto-Tab: {tab_name}*\n\nSearching viral content...", parse_mode="Markdown")
-                    results = universal_search(tab_info['keyword'], user_id)
-                    if results:
-                        await button_handler(update, context)
-                    return
-        except:
-            pass
-        await query.edit_message_text("❌ Tab not found or expired.")
-        return
-
-    if data.startswith("watch_add_"):
-        parts = data.split("_")
-        movie_id = parts[2]
-        title = "_".join(parts[3:])
-        if add_to_watchlist(user_id, movie_id, title):
-            await query.edit_message_text(f"✅ Added *{title}* to your watchlist!", parse_mode="Markdown")
-        else:
-            await query.edit_message_text("❌ Failed to add to watchlist.")
-        return
-
-    if data == "watchlist":
-        items = get_watchlist(user_id)
-        if not items:
-            await query.edit_message_text("📋 *Your Watchlist is empty.*", parse_mode="Markdown")
-            return
-        msg = "📋 *Your Watchlist:*\n\n"
-        keyboard = []
-        for i in items[:10]:
-            msg += f"🎬 {i['title']}\n"
-            keyboard.append([InlineKeyboardButton(f"❌ Remove {i['title'][:20]}", callback_data=f"watch_rm_{i['id']}")])
-        keyboard.append([InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")])
-        await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-        return
-
-    if data.startswith("watch_rm_"):
-        movie_id = data.split("_")[2]
-        remove_from_watchlist(user_id, movie_id)
-        await query.edit_message_text("✅ Removed from watchlist!")
-        return
-
-    if data in ["viral_trends", "google_viral"]:
-        trends = ViralTrendsFetcher.get_all_trends()
-        if not trends:
-            trends = ["Ullu Web Series", "Mirzapur 3", "Bollywood", "Cricket", "New Movies"]
-        msg = "🌐 *🔥 Viral & Google Trends 🔥*\n\n"
-        keyboard = []
-        for idx, t in enumerate(trends[:10], 1):
-            msg += f"{idx}. 🔥 {t}\n"
-            keyboard.append([InlineKeyboardButton(f"🔍 Search '{t}'", callback_data=f"trend_{t}")])
-        keyboard.append([InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")])
-        await query.edit_message_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-        return
-
-    if data == "back_menu":
-        await show_main_menu(update, context, is_callback=True)
-        return
-
-    if data == "help":
-        await query.edit_message_text("""❓ *HELP & ABOUT* ❓
-
-🎯 *Features:*
-• 🔥 Trending Movies/Web Series
-• 🔍 Universal Search (Movies + TV)
-• 📋 Watchlist
-• 🌐 Viral Trends
-• 📊 Google Trends
-• 👤 Personalized Recommendations
-
-📝 *Commands:*
-• /start - Start the bot
-
-💡 *Tips:*
-• Type any movie or web series name
-• Add favorites to watchlist
-• Bot learns your preference (18+ auto-filter)
-
-🔞 *Age Restriction:* 18+ content filtered automatically""", parse_mode="Markdown")
-        return
-
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text
-    user_id = update.effective_user.id
-    if text.startswith("/"):
-        return
-    results = universal_search(text, user_id)
-    if not results:
-        await update.message.reply_text(f"❌ No results found for '{text}'. Try a different spelling!")
-        return
-    msg = f"🔍 *Search Results for '{text}':*\n\n"
-    keyboard = []
-    for r in results[:5]:
-        title = r.get('title', r.get('name', 'Unknown'))
-        year = r.get('release_date', '')[:4] if r.get('release_date') else r.get('first_air_date', '')[:4] if r.get('first_air_date') else 'N/A'
-        rating = r.get('vote_average', 0)
-        ctype = "📺" if r.get('content_type') == 'tv' else "🎬"
-        msg += f"{ctype} *{title}* ({year}) ⭐{rating:.1f}\n"
-        keyboard.append([InlineKeyboardButton(f"📽️ {title}", callback_data=f"movie_{r['id']}")])
-    keyboard.append([InlineKeyboardButton("🔙 Back to Menu", callback_data="back_menu")])
-    await update.message.reply_text(msg, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode="Markdown")
-
-# ============================================
-# 🚀 MAIN ENTRY POINT
-# ============================================
-def main():
-    try:
-        logger.info("Starting ULTIMATE MOVIE & VIRAL BOT (SEO + Auto Tabs)...")
-        init_db()
-        
-        app = Application.builder().token(BOT_TOKEN).build()
-
-        if CHANNEL_ID:
-            job_queue = app.job_queue
-            if job_queue:
-                job_queue.run_repeating(post_trending_to_channel, interval=21600, first=10)
-                logger.info("Auto-posting enabled: every 6 hours")
-            else:
-                logger.warning("Job queue not available")
-
-        app.add_handler(CommandHandler("start", start))
-        app.add_handler(CommandHandler("post", post_trending_to_channel))
-        app.add_handler(CommandHandler("stats", lambda u,c: u.message.reply_text("Stats coming soon!")))
-        app.add_handler(CommandHandler("broadcast", lambda u,c: u.message.reply_text("Broadcast coming soon!")))
-        app.add_handler(CommandHandler("menu", start))
-        
-        app.add_handler(CallbackQueryHandler(age_callback, pattern="^age_"))
-        app.add_handler(CallbackQueryHandler(button_handler))
-        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-
-        logger.info("Bot started successfully! 🚀")
-
-        PORT = int(os.environ.get('PORT', 8080))
-        WEBHOOK_URL = os.environ.get('WEBHOOK_URL')
-        
-        if WEBHOOK_URL:
-            logger.info(f"🚀 Starting bot on Render using WEBHOOK mode on port {PORT}...")
-            app.run_webhook(
-                listen="0.0.0.0",
-                port=PORT,
-                url_path=BOT_TOKEN,
-                webhook_url=f"{WEBHOOK_URL}/{BOT_TOKEN}"
-            )
-        else:
-            logger.info("🚀 Starting bot in POLLING mode (Local testing)...")
-            app.run_polling()
-
-    except Exception as e:
-        logger.error(f"Fatal error: {e}")
-        raise
-
-if __name__ == "__main__":
-    main()
