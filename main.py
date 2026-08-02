@@ -821,6 +821,11 @@ def main():
     app.run_polling()
 
 if __name__ == "__main__":
-    port = int(os.environ.get('PORT', 5000))
-    threading.Thread(target=lambda: application.run(host='0.0.0.0', port=port), daemon=True).start()
+    # ⚡ Render ke liye Port fix (Render usually PORT=10000 ya 8080 deta hai)
+    port = int(os.environ.get("PORT", 8080))
+    
+    # 🚀 Flask server ko thread mein start karo (Bot ke saath parallel mein)
+    threading.Thread(target=lambda: application.run(host="0.0.0.0", port=port, debug=False, use_reloader=False), daemon=True).start()
+    
+    # 🤖 Telegram Bot shuru karo
     main()
