@@ -1238,8 +1238,22 @@ def main():
         raise
 
 # ============================================
-# EXECUTION BLOCK (NO THREADING CONFLICT)
+# EXECUTION BLOCK (DUAL THREAD FIX)
 # ============================================
 if __name__ == "__main__":
-    # Render will run this via gunicorn main:application
-    main()
+    try:
+        # Step 1: Get the Render Port (We need to bind the Flask app for Uptime Robot)
+        port = int(os.environ.get("PORT", 8080))
+        
+        # Step 2: Start the Flask Web Server in a BACKGROUND THREAD
+        # This allows Render and Uptime Robot to see the app is 'alive', while the Bot runs independently.
+        web_thread = threading.Thread(target=lambda: application.run(host="0.0.0.0", port=port, debug=False, use_reloader=False), daemon=True)
+        web_thread.start()
+        logger.info(f"✅ Flask Web Server started on port {port} for health checks.")
+
+        # Step 3: Run the Telegram Bot in the MAIN THREAD
+        logger.info("🚀 Starting Main Bot Process...")
+        main()
+        
+    except Exception as e:
+        logger.error(f"❌ Critical Startup Error: {e}")
