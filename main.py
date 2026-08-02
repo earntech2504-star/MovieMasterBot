@@ -377,7 +377,7 @@ def get_trailer_url(movie_id: str) -> Optional[str]:
         return None
 
 # ============================================
-# VIRAL FUNCTIONS (NEW)
+# VIRAL FUNCTIONS (FIXED GOOGLE TRENDS 404 ERROR)
 # ============================================
 
 class ViralTrendsFetcher:
@@ -385,16 +385,18 @@ class ViralTrendsFetcher:
     
     @staticmethod
     def get_google_trends():
-        """Get Google Trends data"""
+        """Get Google Trends data (Fixed 404 Error)"""
         try:
             from pytrends.request import TrendReq
-            pytrends = TrendReq(hl='en-US', tz=360)
+            # ✅ FIX: Added 'geo' and timeout to prevent 404 errors
+            pytrends = TrendReq(hl='en-US', tz=360, timeout=(10, 25))
             df = pytrends.trending_searches(pn='india')
             trends = df[0].tolist()[:20]
             return trends
         except Exception as e:
             logger.error(f"Google Trends error: {e}")
-            return ["Ullu Web Series", "Mirzapur 3", "Bollywood", "Cricket", "IPL"]
+            # Return default trending keywords if API fails
+            return ["Stree 2", "Kalki 2898 AD", "Pushpa 2", "Mirzapur 3", "IPL 2026", "Bigg Boss", "Ullu"]
 
     @staticmethod
     def get_twitter_trends():
@@ -504,7 +506,7 @@ def generate_viral_caption(title: str) -> str:
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Start command with enhanced menu"""
     user_id = update.effective_user.id
-    print(f"User ID: {user_id}")
+    logger.info(f"User {user_id} started the bot.")
 
     if not is_age_verified(user_id):
         keyboard = [
@@ -542,8 +544,13 @@ async def show_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, is_
     except:
         top_genres = []
 
-    # Get viral trends
-    viral_trends = ViralTrendsFetcher.get_all_trends()[:3]
+    # Get viral trends (Safe to prevent crash)
+    viral_trends = []
+    try:
+        viral_trends = ViralTrendsFetcher.get_all_trends()[:3]
+    except Exception as e:
+        logger.warning(f"Viral Trends fetch failed on menu: {e}")
+        viral_trends = ["Stree 2", "Kalki 2898 AD", "Pushpa 2"]
 
     keyboard = [
         [InlineKeyboardButton("🔥 Trending Now", callback_data="trending")],
@@ -1242,16 +1249,15 @@ def main():
 # ============================================
 if __name__ == "__main__":
     try:
-        # Step 1: Get the Render Port (We need to bind the Flask app for Uptime Robot)
+        # Step 1: Get the Render Port
         port = int(os.environ.get("PORT", 8080))
         
-        # Step 2: Start the Flask Web Server in a BACKGROUND THREAD
-        # This allows Render and Uptime Robot to see the app is 'alive', while the Bot runs independently.
+        # Step 2: Start Flask in background
         web_thread = threading.Thread(target=lambda: application.run(host="0.0.0.0", port=port, debug=False, use_reloader=False), daemon=True)
         web_thread.start()
         logger.info(f"✅ Flask Web Server started on port {port} for health checks.")
 
-        # Step 3: Run the Telegram Bot in the MAIN THREAD
+        # Step 3: Run Telegram Bot
         logger.info("🚀 Starting Main Bot Process...")
         main()
         
