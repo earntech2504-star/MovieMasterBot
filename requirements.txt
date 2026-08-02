@@ -5,8 +5,8 @@ python-dotenv
 yt-dlp
 feedparser
 pytrends
-gtts
-moviepy
+gtts==2.3.2
+moviepy==1.0.3
 google-generativeai
 apscheduler
 gunicorn

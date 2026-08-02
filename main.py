@@ -26,7 +26,7 @@ from telegram.ext import Application, CommandHandler, CallbackQueryHandler, Mess
 # ============================================
 import google.generativeai as genai
 from gtts import gTTS
-from moviepy.editor import *
+from moviepy.editor import VideoFileClip, TextClip, CompositeVideoClip, VideoClip
 # ============================================
 
 # ============================================
